@@ -1,0 +1,2040 @@
+--[[
+╔══════════════════════════════════════════════════════════╗
+║           BANANA HUB v7 - LOADER CORRIGIDO               ║
+║      Granny Multiplayer + Piggy — Menu Completo          ║
+║                                                          ║
+║  CORREÇÕES v7:                                           ║
+║  • UDim2 Position/Size todos corrigidos                  ║
+║  • Suporte mobile (Touch) em Slider, Drag e Fly          ║
+║  • TabBar com ScrollingFrame (tabs ilimitadas)           ║
+║  • hookfunction com pcall e args corretos                ║
+║  • CleanText UTF-8 seguro                                ║
+║  • CreateTab sem duplicatas                              ║
+║  • BodyVelocity → LinearVelocity (fallback compat.)      ║
+║  • fireclickdetector com verificação de existência       ║
+║  • AntiJumpscare como loop reativo                       ║
+║  • Estado visual ON/OFF nos botões da QuickGUI           ║
+║  • Tabela de comandos _G.BananaHub expandida             ║
+╚══════════════════════════════════════════════════════════╝
+]]
+
+-- ════════════════════════════════════════════════
+--  SERVIÇOS
+-- ════════════════════════════════════════════════
+local Players        = game:GetService("Players")
+local RunService     = game:GetService("RunService")
+local TweenService   = game:GetService("TweenService")
+local UIS            = game:GetService("UserInputService")
+local CoreGui        = game:GetService("CoreGui")
+local StarterGui     = game:GetService("StarterGui")
+local HttpService    = game:GetService("HttpService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Lighting       = game:GetService("Lighting")
+local LP             = Players.LocalPlayer
+
+-- ════════════════════════════════════════════════
+--  UTILITÁRIOS GLOBAIS
+-- ════════════════════════════════════════════════
+
+-- [FIX] CleanText UTF-8 seguro: só remove bytes de controle ASCII (0x00–0x1F, 0x7F)
+-- Não toca em bytes multibyte (0x80+) que formam emoji/UTF-8 válido
+local function CleanText(txt)
+    if type(txt) ~= "string" then return tostring(txt) end
+    return txt:gsub("[\0-\31\127]", "")
+end
+
+-- Notificação segura (não quebra se SetCore não estiver disponível)
+local function Notify(title, text, duration)
+    pcall(function()
+        StarterGui:SetCore("SendNotification", {
+            Title = title,
+            Text = text,
+            Duration = duration or 4
+        })
+    end)
+end
+
+-- Função universal de clipboard
+local function CopyToClipboard(text)
+    local ok = false
+    ok = ok or pcall(function() setclipboard(text) end)
+    ok = ok or pcall(function() toclipboard(text) end)
+    ok = ok or pcall(function() Clipboard:set(text) end)
+    return ok
+end
+
+-- Verificação de função executor
+local function HasFunc(name)
+    return type(_G[name]) == "function" or type(getfenv()[name]) == "function"
+end
+
+-- fireclickdetector seguro
+local function SafeFireClick(detector)
+    if HasFunc("fireclickdetector") then
+        pcall(fireclickdetector, detector)
+    end
+end
+
+-- task.wait seguro (fallback para wait em executores antigos)
+if not task then
+    _G.task = {
+        wait   = function(n) return wait(n) end,
+        spawn  = function(f) return spawn(f) end,
+        delay  = function(n, f) return delay(n, f) end,
+    }
+end
+
+-- ════════════════════════════════════════════════
+--  DETECÇÃO DE EXECUTOR
+-- ════════════════════════════════════════════════
+local ExecutorInfo = {
+    Name          = "Desconhecido",
+    UNC           = 0,
+    sUNC          = 0,
+    PID           = tostring(pcall(game.GetProcessId, game) and game:GetProcessId() or math.random(10000, 99999)),
+    Compatibility = 100,
+    IsMobile      = UIS.TouchEnabled and not UIS.MouseEnabled,
+}
+
+local function TestFn(fn)
+    if type(fn) == "function" then
+        local ok = pcall(fn)
+        return ok
+    end
+    return type(getfenv()[fn] or _G[fn]) == "function"
+end
+
+local function DetectExecutor()
+    local tests = {
+        getfenv    = TestFn(function() return getfenv() end),
+        getgc      = TestFn(function() return getgc() end),
+        getreg     = TestFn(function() return getreg() end),
+        getgenv    = TestFn(function() return getgenv() end),
+        getrawmeta = TestFn(function() return getrawmetatable(game) end),
+        hookfn     = TestFn(function() return type(hookfunction) == "function" end),
+        newcc      = TestFn(function() return type(newcclosure) == "function" end),
+        instances  = TestFn(function() return getinstances() end),
+        loadstring = TestFn(function() return loadstring("return 1")() == 1 end),
+        clonefn    = TestFn(function() return clonefunction(print) end),
+        checkcall  = TestFn(function() return checkcaller end),
+        iscclosure = TestFn(function() return iscclosure end),
+        firesig    = TestFn(function() return type(firesignal) == "function" end),
+        fireclick  = TestFn(function() return type(fireclickdetector) == "function" end),
+        request    = TestFn(function() pcall(function() ;(request or http_request)({Url="https://httpbin.org/get"}) end) return true end),
+    }
+    local pass, total = 0, 0
+    for _, v in pairs(tests) do
+        total = total + 1
+        if v then pass = pass + 1 end
+    end
+    ExecutorInfo.UNC = math.floor(pass / total * 100)
+
+    -- Identificação por fingerprint
+    if pcall(function() return syn and syn.request end)          then ExecutorInfo.Name = "Synapse X"
+    elseif pcall(function() return KRNL_LOADED end)             then ExecutorInfo.Name = "Krnl"
+    elseif pcall(function() return scriptware end)              then ExecutorInfo.Name = "ScriptWare"
+    elseif pcall(function() return fluxus end)                  then ExecutorInfo.Name = "Fluxus"
+    elseif pcall(function() return isdelta and isdelta() end)   then ExecutorInfo.Name = "Delta"
+    elseif pcall(function() return CODEX_VERSION end)           then ExecutorInfo.Name = "CodeX"
+    elseif ExecutorInfo.IsMobile                                then ExecutorInfo.Name = "Executor Mobile"
+    end
+end
+
+pcall(DetectExecutor)
+
+-- ════════════════════════════════════════════════
+--  BYPASS / INJEÇÃO SILENCIOSA
+-- ════════════════════════════════════════════════
+local function SetupBypass()
+    -- Nível 1: garantir CoreGui acessível
+    pcall(function()
+        CoreGui.Enabled = true
+        CoreGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    end)
+
+    -- Nível 2: hook __namecall com args corretos
+    -- [FIX] v6 só passava o primeiro "..." para old(), perdendo os argumentos
+    pcall(function()
+        if not getrawmetatable or not newcclosure then return end
+        local mt  = getrawmetatable(game)
+        local old = mt.__namecall
+        if not old then return end
+        setrawmetatable(game, mt) -- garante escrita
+        mt.__namecall = newcclosure(function(self, ...)
+            local args = {...}
+            -- não bloqueia nada, só passa adiante com args completos
+            return old(self, table.unpack(args))
+        end)
+    end)
+
+    -- Nível 3: ocultar dummy GUI de detecção
+    pcall(function()
+        if not getrawmetatable or not newcclosure then return end
+        local mt     = getrawmetatable(game)
+        local oldIdx = mt.__index
+        if not oldIdx then return end
+        mt.__index = newcclosure(function(self, key)
+            if key == "BananaHubDummy" then return nil end
+            return oldIdx(self, key)
+        end)
+    end)
+end
+
+pcall(SetupBypass)
+
+-- ════════════════════════════════════════════════
+--  TAGS 2D (BillboardGui por jogador)
+-- ════════════════════════════════════════════════
+local BananaTags    = {}
+local ShowTags      = false
+
+local function CreateTag(player)
+    if not player or player == LP then return end
+    local ok, char = pcall(function() return player.Character end)
+    if not ok or not char then return end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    local bill = Instance.new("BillboardGui")
+    bill.Name            = "BananaTag_" .. player.Name
+    bill.Size            = UDim2.new(0, 110, 0, 28)
+    bill.StudsOffset     = Vector3.new(0, 2.8, 0)
+    bill.AlwaysOnTop     = true
+    bill.MaxDistance     = 150
+    bill.Parent          = hrp
+
+    local bg = Instance.new("Frame", bill)
+    bg.Size                  = UDim2.new(1, 0, 1, 0)
+    bg.BackgroundColor3      = Color3.fromRGB(255, 200, 50)
+    bg.BackgroundTransparency = 0.15
+    bg.BorderSizePixel       = 0
+    Instance.new("UICorner", bg).CornerRadius = UDim.new(1, 0)
+
+    local lbl = Instance.new("TextLabel", bg)
+    lbl.Size               = UDim2.new(1, -6, 1, 0)
+    lbl.Position           = UDim2.new(0, 3, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text               = "🍌 " .. player.Name
+    lbl.TextColor3         = Color3.fromRGB(255, 255, 255)
+    lbl.TextScaled         = true
+    lbl.Font               = Enum.Font.GothamBold
+
+    BananaTags[player] = bill
+end
+
+local function RefreshTags()
+    for _, b in pairs(BananaTags) do pcall(function() b:Destroy() end) end
+    BananaTags = {}
+    if not ShowTags then return end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP then CreateTag(p) end
+    end
+end
+
+Players.PlayerAdded:Connect(function(p)
+    task.wait(1)
+    if ShowTags then CreateTag(p) end
+end)
+Players.PlayerRemoving:Connect(function(p)
+    if BananaTags[p] then
+        pcall(function() BananaTags[p]:Destroy() end)
+        BananaTags[p] = nil
+    end
+end)
+
+-- ════════════════════════════════════════════════
+--  BIBLIOTECA DE UI
+-- ════════════════════════════════════════════════
+local Library = {}
+
+-- ──────────────────────────────────────────────
+--  KEY SYSTEM
+-- ──────────────────────────────────────────────
+local function CreateKeySystem(Cfg, onSuccess)
+    local T = Cfg.Theme or {}
+    local Primary    = T.Primary    or Color3.fromRGB(255, 70, 30)
+    local Secondary  = T.Secondary  or Color3.fromRGB(40, 40, 48)
+    local Background = T.Background or Color3.fromRGB(15, 15, 22)
+    local TextCol    = T.Text       or Color3.fromRGB(255, 255, 255)
+    local TextSec    = T.TextSec    or Color3.fromRGB(180, 180, 180)
+    local Success    = T.Success    or Color3.fromRGB(0, 170, 0)
+    local Danger     = T.Danger     or Color3.fromRGB(170, 0, 0)
+
+    local Scale = Cfg.Scale or 1
+    local W, H  = math.floor(340 * Scale), math.floor(270 * Scale)
+
+    local SG = Instance.new("ScreenGui")
+    SG.Name           = "BananaKeySystem"
+    SG.IgnoreGuiInset = true
+    SG.ResetOnSpawn   = false
+    SG.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    SG.Parent         = CoreGui
+
+    -- [FIX] UDim2.new(Scale, Offset, Scale, Offset) — Scale deve ser 0-1, offset em pixels
+    local Main = Instance.new("Frame", SG)
+    Main.Size            = UDim2.new(0, W, 0, H)
+    Main.Position        = UDim2.new(0.5, -W/2, 0.5, -H/2)
+    Main.BackgroundColor3 = Background
+    Main.BorderSizePixel = 0
+    Main.ClipsDescendants = true
+    Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 12)
+
+    local Header = Instance.new("Frame", Main)
+    Header.Size             = UDim2.new(1, 0, 0, math.floor(44 * Scale))
+    Header.BackgroundColor3 = Primary
+    Header.BackgroundTransparency = 0.15
+    Header.BorderSizePixel  = 0
+    Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 12)
+
+    local TitleLbl = Instance.new("TextLabel", Header)
+    TitleLbl.Size              = UDim2.new(1, -math.floor(90 * Scale), 1, 0)
+    TitleLbl.Position          = UDim2.new(0, math.floor(12 * Scale), 0, 0)
+    TitleLbl.BackgroundTransparency = 1
+    TitleLbl.Text              = Cfg.Title or "🔑 SISTEMA DE CHAVE"
+    TitleLbl.TextColor3        = TextCol
+    TitleLbl.TextXAlignment    = Enum.TextXAlignment.Left
+    TitleLbl.TextScaled        = true
+    TitleLbl.Font              = Enum.Font.GothamBold
+
+    local function MakeHeaderBtn(xOff, label, bgColor)
+        local btn = Instance.new("TextButton", Header)
+        btn.Size             = UDim2.new(0, math.floor(34 * Scale), 0, math.floor(34 * Scale))
+        btn.Position         = UDim2.new(1, -xOff, 0.5, -math.floor(17 * Scale))
+        btn.BackgroundColor3 = bgColor
+        btn.Text             = label
+        btn.TextColor3       = TextCol
+        btn.Font             = Enum.Font.GothamBold
+        btn.TextScaled       = true
+        btn.BorderSizePixel  = 0
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
+        return btn
+    end
+
+    local CloseBtn = MakeHeaderBtn(math.floor(40 * Scale), "✕", Danger)
+
+    -- Corpo
+    local Body = Instance.new("Frame", Main)
+    Body.Size                  = UDim2.new(1, -math.floor(24 * Scale), 1, -math.floor(58 * Scale))
+    Body.Position              = UDim2.new(0, math.floor(12 * Scale), 0, math.floor(50 * Scale))
+    Body.BackgroundTransparency = 1
+
+    local MsgLbl = Instance.new("TextLabel", Body)
+    MsgLbl.Size               = UDim2.new(1, 0, 0, math.floor(36 * Scale))
+    MsgLbl.Position           = UDim2.new(0, 0, 0, 0)
+    MsgLbl.BackgroundTransparency = 1
+    MsgLbl.Text               = Cfg.Message or "Digite a chave de acesso:"
+    MsgLbl.TextColor3         = TextSec
+    MsgLbl.TextScaled         = true
+    MsgLbl.Font               = Enum.Font.Gotham
+
+    local KeyBox = Instance.new("TextBox", Body)
+    KeyBox.Size               = UDim2.new(1, 0, 0, math.floor(42 * Scale))
+    KeyBox.Position           = UDim2.new(0, 0, 0, math.floor(42 * Scale))
+    KeyBox.BackgroundColor3   = Color3.fromRGB(50, 50, 58)
+    KeyBox.Text               = ""
+    KeyBox.TextColor3         = TextCol
+    KeyBox.PlaceholderText    = "Insira a chave aqui..."
+    KeyBox.Font               = Enum.Font.Gotham
+    KeyBox.TextScaled         = true
+    KeyBox.BorderSizePixel    = 0
+    Instance.new("UICorner", KeyBox).CornerRadius = UDim.new(0, 7)
+
+    local AuthBtn = Instance.new("TextButton", Body)
+    AuthBtn.Size              = UDim2.new(0.47, 0, 0, math.floor(42 * Scale))
+    AuthBtn.Position          = UDim2.new(0, 0, 0, math.floor(94 * Scale))
+    AuthBtn.BackgroundColor3  = Success
+    AuthBtn.Text              = "AUTENTICAR"
+    AuthBtn.TextColor3        = TextCol
+    AuthBtn.Font              = Enum.Font.GothamBold
+    AuthBtn.TextScaled        = true
+    AuthBtn.BorderSizePixel   = 0
+    Instance.new("UICorner", AuthBtn).CornerRadius = UDim.new(0, 7)
+
+    local GetKeyBtn = Instance.new("TextButton", Body)
+    GetKeyBtn.Size             = UDim2.new(0.47, 0, 0, math.floor(42 * Scale))
+    GetKeyBtn.Position         = UDim2.new(0.53, 0, 0, math.floor(94 * Scale))
+    GetKeyBtn.BackgroundColor3 = Primary
+    GetKeyBtn.Text             = "OBTER CHAVE"
+    GetKeyBtn.TextColor3       = TextCol
+    GetKeyBtn.Font             = Enum.Font.GothamBold
+    GetKeyBtn.TextScaled       = true
+    GetKeyBtn.BorderSizePixel  = 0
+    Instance.new("UICorner", GetKeyBtn).CornerRadius = UDim.new(0, 7)
+
+    local StatusLbl = Instance.new("TextLabel", Body)
+    StatusLbl.Size              = UDim2.new(1, 0, 0, math.floor(28 * Scale))
+    StatusLbl.Position          = UDim2.new(0, 0, 1, -math.floor(28 * Scale))
+    StatusLbl.BackgroundTransparency = 1
+    StatusLbl.Text              = "Aguardando chave..."
+    StatusLbl.TextColor3        = TextSec
+    StatusLbl.TextScaled        = true
+    StatusLbl.Font              = Enum.Font.Gotham
+
+    -- Drag
+    local dragging, dragStart, startPos = false, nil, nil
+    Header.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1
+        or i.UserInputType == Enum.UserInputType.Touch then
+            dragging  = true
+            dragStart = i.Position
+            startPos  = Main.Position
+        end
+    end)
+    UIS.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1
+        or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+    UIS.InputChanged:Connect(function(i)
+        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement
+                      or i.UserInputType == Enum.UserInputType.Touch) then
+            local d = i.Position - dragStart
+            Main.Position = UDim2.new(
+                startPos.X.Scale, startPos.X.Offset + d.X,
+                startPos.Y.Scale, startPos.Y.Offset + d.Y
+            )
+        end
+    end)
+
+    CloseBtn.MouseButton1Click:Connect(function() SG:Destroy() end)
+
+    GetKeyBtn.MouseButton1Click:Connect(function()
+        if Cfg.GetKeyLink then
+            CopyToClipboard(Cfg.GetKeyLink)
+            StatusLbl.Text      = "Link copiado! Abra no navegador."
+            StatusLbl.TextColor3 = Success
+        else
+            StatusLbl.Text      = "Link não configurado!"
+            StatusLbl.TextColor3 = Danger
+        end
+        task.wait(2.5)
+        StatusLbl.Text      = "Aguardando chave..."
+        StatusLbl.TextColor3 = TextSec
+    end)
+
+    AuthBtn.MouseButton1Click:Connect(function()
+        local key = KeyBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
+        if key == "" then
+            StatusLbl.Text      = "⚠️ Digite uma chave primeiro!"
+            StatusLbl.TextColor3 = Danger
+            task.wait(2)
+            StatusLbl.Text      = "Aguardando chave..."
+            StatusLbl.TextColor3 = TextSec
+            return
+        end
+        local valid = false
+        for _, k in ipairs(Cfg.ValidKeys or {}) do
+            if key == k then valid = true; break end
+        end
+        if valid then
+            StatusLbl.Text      = "✅ Chave válida! Carregando..."
+            StatusLbl.TextColor3 = Success
+            task.wait(1)
+            SG:Destroy()
+            if onSuccess then onSuccess() end
+        else
+            StatusLbl.Text      = "❌ Chave inválida!"
+            StatusLbl.TextColor3 = Danger
+            KeyBox.Text          = ""
+            task.wait(2)
+            StatusLbl.Text      = "Aguardando chave..."
+            StatusLbl.TextColor3 = TextSec
+        end
+    end)
+end
+
+-- ──────────────────────────────────────────────
+--  UI PRINCIPAL
+-- ──────────────────────────────────────────────
+local function CreateUI(Cfg)
+    Cfg = Cfg or {}
+    local T = Cfg.Theme or {}
+    local Primary    = T.Primary    or Color3.fromRGB(255, 70, 30)
+    local Secondary  = T.Secondary  or Color3.fromRGB(40, 40, 48)
+    local Background = T.Background or Color3.fromRGB(15, 15, 22)
+    local TextCol    = T.Text       or Color3.fromRGB(255, 255, 255)
+    local TextSec    = T.TextSec    or Color3.fromRGB(180, 180, 180)
+    local Success    = T.Success    or Color3.fromRGB(0, 170, 0)
+    local Danger     = T.Danger     or Color3.fromRGB(170, 0, 0)
+
+    local Scale = Cfg.Scale or 1
+    local W     = math.floor(460 * Scale)
+    local H     = math.floor(530 * Scale)
+    local TAB_H = math.floor(42 * Scale)  -- altura da barra de tabs
+    local HDR_H = math.floor(44 * Scale)  -- altura do header
+
+    -- ─── ScreenGui ─────────────────────────────
+    local SG = Instance.new("ScreenGui")
+    SG.Name             = "BananaHubV7"
+    SG.IgnoreGuiInset   = true
+    SG.ResetOnSpawn     = false
+    SG.ZIndexBehavior   = Enum.ZIndexBehavior.Sibling
+    SG.Parent           = CoreGui
+
+    -- ─── Bubble (modo minimizado em bolinha) ───
+    local Bubble = Instance.new("Frame", SG)
+    Bubble.Size             = UDim2.new(0, 52, 0, 52)
+    Bubble.Position         = UDim2.new(1, -62, 0.5, -26)
+    Bubble.BackgroundColor3 = Primary
+    Bubble.BorderSizePixel  = 0
+    Bubble.Visible          = false
+    Instance.new("UICorner", Bubble).CornerRadius = UDim.new(1, 0)
+    local BubbleIco = Instance.new("TextLabel", Bubble)
+    BubbleIco.Size               = UDim2.new(1, 0, 1, 0)
+    BubbleIco.BackgroundTransparency = 1
+    BubbleIco.Text               = "🍌"
+    BubbleIco.TextScaled         = true
+    BubbleIco.Font               = Enum.Font.GothamBold
+    BubbleIco.TextColor3         = TextCol
+
+    -- ─── Janela principal ──────────────────────
+    local Main = Instance.new("Frame", SG)
+    Main.Size             = UDim2.new(0, W, 0, H)
+    Main.Position         = UDim2.new(0.5, -W/2, 0.5, -H/2)
+    Main.BackgroundColor3 = Background
+    Main.BorderSizePixel  = 0
+    Main.ClipsDescendants = true
+    Main.ZIndex           = 2
+    Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 12)
+
+    -- ─── Header ────────────────────────────────
+    local Header = Instance.new("Frame", Main)
+    Header.Size             = UDim2.new(1, 0, 0, HDR_H)
+    Header.Position         = UDim2.new(0, 0, 0, 0)
+    Header.BackgroundColor3 = Primary
+    Header.BackgroundTransparency = 0.15
+    Header.BorderSizePixel  = 0
+    Header.ZIndex           = 3
+    Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 12)
+
+    local TitleLbl = Instance.new("TextLabel", Header)
+    TitleLbl.Size              = UDim2.new(1, -math.floor(130 * Scale), 1, 0)
+    TitleLbl.Position          = UDim2.new(0, math.floor(12 * Scale), 0, 0)
+    TitleLbl.BackgroundTransparency = 1
+    TitleLbl.Text              = Cfg.Title or "🍌 Banana Hub"
+    TitleLbl.TextColor3        = TextCol
+    TitleLbl.TextXAlignment    = Enum.TextXAlignment.Left
+    TitleLbl.TextScaled        = true
+    TitleLbl.Font              = Enum.Font.GothamBold
+    TitleLbl.ZIndex            = 3
+
+    local function MakeHeaderBtn(offsetX, label, bgColor)
+        local btn = Instance.new("TextButton", Header)
+        btn.Size             = UDim2.new(0, math.floor(34 * Scale), 0, math.floor(34 * Scale))
+        btn.Position         = UDim2.new(1, -offsetX, 0.5, -math.floor(17 * Scale))
+        btn.BackgroundColor3 = bgColor
+        btn.Text             = label
+        btn.TextColor3       = TextCol
+        btn.Font             = Enum.Font.GothamBold
+        btn.TextScaled       = true
+        btn.BorderSizePixel  = 0
+        btn.ZIndex           = 4
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
+        return btn
+    end
+
+    local CloseBtn  = MakeHeaderBtn(math.floor(40 * Scale),  "✕", Danger)
+    local MinBtn    = MakeHeaderBtn(math.floor(80 * Scale),  "−", Secondary)
+    local BubbleBtn = MakeHeaderBtn(math.floor(120 * Scale), "⬤", Color3.fromRGB(255, 200, 50))
+
+    -- ─── TabBar com ScrollingFrame (suporta tabs ilimitadas) ─
+    -- [FIX] v6 usava Frame simples → tabs saiam pra fora da janela
+    local TabBarOuter = Instance.new("Frame", Main)
+    TabBarOuter.Size             = UDim2.new(1, 0, 0, TAB_H)
+    TabBarOuter.Position         = UDim2.new(0, 0, 0, HDR_H)
+    TabBarOuter.BackgroundColor3 = Secondary
+    TabBarOuter.BackgroundTransparency = 0.25
+    TabBarOuter.BorderSizePixel  = 0
+    TabBarOuter.ZIndex           = 2
+    TabBarOuter.ClipsDescendants = true
+
+    local TabScroll = Instance.new("ScrollingFrame", TabBarOuter)
+    TabScroll.Size                = UDim2.new(1, 0, 1, 0)
+    TabScroll.BackgroundTransparency = 1
+    TabScroll.ScrollBarThickness  = 0
+    TabScroll.AutomaticCanvasSize = Enum.AutomaticSize.X
+    TabScroll.CanvasSize          = UDim2.new(0, 0, 0, 0)
+    TabScroll.ScrollingDirection  = Enum.ScrollingDirection.X
+    TabScroll.ZIndex              = 2
+
+    local TabLayout = Instance.new("UIListLayout", TabScroll)
+    TabLayout.FillDirection       = Enum.FillDirection.Horizontal
+    TabLayout.Padding             = UDim.new(0, 4)
+    TabLayout.SortOrder           = Enum.SortOrder.LayoutOrder
+    local TabPad = Instance.new("UIPadding", TabScroll)
+    TabPad.PaddingLeft   = UDim.new(0, 6)
+    TabPad.PaddingTop    = UDim.new(0, 5)
+    TabPad.PaddingBottom = UDim.new(0, 5)
+
+    -- ─── Área de conteúdo ──────────────────────
+    local ContentArea = Instance.new("ScrollingFrame", Main)
+    ContentArea.Size                 = UDim2.new(1, -math.floor(10 * Scale), 1, -(HDR_H + TAB_H + math.floor(8 * Scale)))
+    ContentArea.Position             = UDim2.new(0, math.floor(5 * Scale), 0, HDR_H + TAB_H + math.floor(4 * Scale))
+    ContentArea.BackgroundTransparency = 1
+    ContentArea.ScrollBarThickness   = 5
+    ContentArea.ScrollBarImageColor3 = Primary
+    ContentArea.BorderSizePixel      = 0
+    ContentArea.AutomaticCanvasSize  = Enum.AutomaticSize.Y
+    ContentArea.CanvasSize           = UDim2.new(0, 0, 0, 0)
+    ContentArea.ZIndex               = 2
+
+    -- ─── Estado: minimize / bubble ─────────────
+    local minimized = false
+    local bubbled   = false
+    local savedPos  = Main.Position
+    local savedSize = Main.Size
+
+    local function SetMinimized(state)
+        minimized = state
+        if state then
+            TweenService:Create(Main, TweenInfo.new(0.25), {
+                Size = UDim2.new(0, W, 0, HDR_H)
+            }):Play()
+            ContentArea.Visible  = false
+            TabBarOuter.Visible  = false
+            MinBtn.Text          = "+"
+        else
+            TweenService:Create(Main, TweenInfo.new(0.25), {
+                Size = savedSize
+            }):Play()
+            ContentArea.Visible  = true
+            TabBarOuter.Visible  = true
+            MinBtn.Text          = "−"
+        end
+    end
+
+    local function SetBubble(state)
+        bubbled = state
+        if state then
+            savedPos  = Main.Position
+            savedSize = Main.Size
+            TweenService:Create(Main, TweenInfo.new(0.2), { Size = UDim2.new(0,0,0,0) }):Play()
+            task.wait(0.18)
+            Main.Visible    = false
+            Bubble.Visible  = true
+            TweenService:Create(Bubble, TweenInfo.new(0.35, Enum.EasingStyle.Elastic), {
+                Size = UDim2.new(0, 52, 0, 52)
+            }):Play()
+        else
+            Bubble.Visible = false
+            Main.Visible   = true
+            Main.Size      = UDim2.new(0, 0, 0, 0)
+            Main.Position  = savedPos
+            TweenService:Create(Main, TweenInfo.new(0.25), { Size = savedSize }):Play()
+        end
+    end
+
+    MinBtn.MouseButton1Click:Connect(function()
+        if bubbled then return end
+        SetMinimized(not minimized)
+    end)
+    BubbleBtn.MouseButton1Click:Connect(function()
+        if minimized then SetMinimized(false); task.wait(0.15) end
+        SetBubble(not bubbled)
+    end)
+    local BubbleClickConn
+    BubbleClickConn = Bubble.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1
+        or i.UserInputType == Enum.UserInputType.Touch then
+            SetBubble(false)
+        end
+    end)
+    CloseBtn.MouseButton1Click:Connect(function() SG:Destroy() end)
+
+    -- ─── Drag (mouse + touch) ──────────────────
+    local dragging, dragStart, startPos = false, nil, nil
+    Header.InputBegan:Connect(function(i)
+        if bubbled or minimized then return end
+        if i.UserInputType == Enum.UserInputType.MouseButton1
+        or i.UserInputType == Enum.UserInputType.Touch then
+            dragging  = true
+            dragStart = i.Position
+            startPos  = Main.Position
+        end
+    end)
+    UIS.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1
+        or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+    UIS.InputChanged:Connect(function(i)
+        if dragging and not bubbled and (
+            i.UserInputType == Enum.UserInputType.MouseMovement
+            or i.UserInputType == Enum.UserInputType.Touch
+        ) then
+            local d = i.Position - dragStart
+            Main.Position = UDim2.new(
+                startPos.X.Scale, startPos.X.Offset + d.X,
+                startPos.Y.Scale, startPos.Y.Offset + d.Y
+            )
+        end
+    end)
+
+    -- ─── Sistema de tabs ───────────────────────
+    local Tabs       = {}
+    local ActiveTab  = nil
+    -- [FIX] v6 não verificava duplicatas → tabs repetidas ao chamar Load()
+    local TabByName  = {}
+
+    local function CreateTab(name, icon)
+        -- Impede duplicata
+        if TabByName[name] then return TabByName[name] end
+
+        local displayName = (icon or "") .. (icon and " " or "") .. name
+
+        local TabBtn = Instance.new("TextButton", TabScroll)
+        TabBtn.Size             = UDim2.new(0, math.floor((#name * 7 + 30) * Scale), 1, 0)
+        TabBtn.BackgroundColor3 = Secondary
+        TabBtn.BackgroundTransparency = 0.3
+        TabBtn.Text             = CleanText(displayName)
+        TabBtn.TextColor3       = TextSec
+        TabBtn.Font             = Enum.Font.GothamBold
+        TabBtn.TextScaled       = true
+        TabBtn.BorderSizePixel  = 0
+        TabBtn.ZIndex           = 3
+        Instance.new("UICorner", TabBtn).CornerRadius = UDim.new(0, 6)
+
+        local TabContent = Instance.new("Frame", ContentArea)
+        TabContent.Size                  = UDim2.new(1, 0, 1, 0)
+        TabContent.BackgroundTransparency = 1
+        TabContent.Visible               = false
+        TabContent.ZIndex                = 2
+
+        local TabList = Instance.new("UIListLayout", TabContent)
+        TabList.Padding    = UDim.new(0, math.floor(6 * Scale))
+        TabList.SortOrder  = Enum.SortOrder.LayoutOrder
+        local TabPadding = Instance.new("UIPadding", TabContent)
+        TabPadding.PaddingTop    = UDim.new(0, math.floor(4 * Scale))
+        TabPadding.PaddingBottom = UDim.new(0, math.floor(4 * Scale))
+
+        local tabObj = {
+            Name    = name,
+            Button  = TabBtn,
+            Content = TabContent,
+            Layout  = TabList,
+        }
+
+        local function SelectThis()
+            -- Deselecionar atual
+            if ActiveTab then
+                ActiveTab.Button.BackgroundTransparency = 0.3
+                ActiveTab.Button.TextColor3 = TextSec
+                ActiveTab.Content.Visible   = false
+            end
+            ActiveTab              = tabObj
+            TabBtn.BackgroundTransparency = 0
+            TabBtn.BackgroundColor3       = Primary
+            TabBtn.TextColor3             = TextCol
+            TabContent.Visible            = true
+            ContentArea.CanvasPosition    = Vector2.new(0, 0)
+        end
+
+        TabBtn.MouseButton1Click:Connect(SelectThis)
+
+        -- Selecionar automaticamente a primeira tab
+        if #Tabs == 0 then
+            SelectThis()
+        end
+
+        table.insert(Tabs, tabObj)
+        TabByName[name] = tabObj
+        return tabObj
+    end
+
+    -- ─── Componentes de UI ─────────────────────
+
+    local function AddSection(tab, text)
+        local f = Instance.new("Frame", tab.Content)
+        f.Size                  = UDim2.new(1, 0, 0, math.floor(22 * Scale))
+        f.BackgroundTransparency = 1
+        f.ZIndex                = 2
+
+        local line = Instance.new("Frame", f)
+        line.Size               = UDim2.new(1, -math.floor(20 * Scale), 0, 1)
+        line.Position           = UDim2.new(0, math.floor(10 * Scale), 0.5, 0)
+        line.BackgroundColor3   = Primary
+        line.BackgroundTransparency = 0.5
+        line.BorderSizePixel    = 0
+
+        local lbl = Instance.new("TextLabel", f)
+        lbl.Size               = UDim2.new(0.6, 0, 1, 0)
+        lbl.Position           = UDim2.new(0, math.floor(14 * Scale), 0, 0)
+        lbl.BackgroundTransparency = 1
+        lbl.Text               = CleanText(text)
+        lbl.TextColor3         = Primary
+        lbl.TextXAlignment     = Enum.TextXAlignment.Left
+        lbl.Font               = Enum.Font.GothamBold
+        lbl.TextScaled         = true
+        lbl.ZIndex             = 2
+        return f
+    end
+
+    -- [FIX] Toggle: CornerRadius no container do botão + tamanho correto
+    local function AddToggle(tab, text, default, cb)
+        local f = Instance.new("Frame", tab.Content)
+        f.Size                  = UDim2.new(1, -math.floor(10 * Scale), 0, math.floor(40 * Scale))
+        f.BackgroundColor3      = Secondary
+        f.BackgroundTransparency = 0.35
+        f.BorderSizePixel       = 0
+        f.ZIndex                = 2
+        Instance.new("UICorner", f).CornerRadius = UDim.new(0, 7)
+
+        local lbl = Instance.new("TextLabel", f)
+        lbl.Size               = UDim2.new(0.68, 0, 1, 0)
+        lbl.Position           = UDim2.new(0, math.floor(10 * Scale), 0, 0)
+        lbl.BackgroundTransparency = 1
+        lbl.Text               = CleanText(text)
+        lbl.TextColor3         = TextSec
+        lbl.TextXAlignment     = Enum.TextXAlignment.Left
+        lbl.Font               = Enum.Font.Gotham
+        lbl.TextScaled         = true
+        lbl.ZIndex             = 2
+
+        local btn = Instance.new("TextButton", f)
+        btn.Size              = UDim2.new(0, math.floor(66 * Scale), 0, math.floor(28 * Scale))
+        btn.Position          = UDim2.new(1, -math.floor(74 * Scale), 0.5, -math.floor(14 * Scale))
+        btn.BackgroundColor3  = default and Success or Secondary
+        btn.Text              = default and "ON" or "OFF"
+        btn.TextColor3        = TextCol
+        btn.Font              = Enum.Font.GothamBold
+        btn.TextScaled        = true
+        btn.BorderSizePixel   = 0
+        btn.ZIndex            = 3
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
+
+        local state = default or false
+        btn.MouseButton1Click:Connect(function()
+            state             = not state
+            btn.BackgroundColor3 = state and Success or Secondary
+            btn.Text          = state and "ON" or "OFF"
+            if cb then pcall(cb, state) end
+        end)
+
+        local obj = {}
+        function obj:Set(v)
+            state             = v
+            btn.BackgroundColor3 = v and Success or Secondary
+            btn.Text          = v and "ON" or "OFF"
+            if cb then pcall(cb, v) end
+        end
+        function obj:Get() return state end
+        return obj
+    end
+
+    local function AddButton(tab, text, cb)
+        local btn = Instance.new("TextButton", tab.Content)
+        btn.Size              = UDim2.new(1, -math.floor(10 * Scale), 0, math.floor(40 * Scale))
+        btn.BackgroundColor3  = Primary
+        btn.BackgroundTransparency = 0.2
+        btn.Text              = CleanText(text)
+        btn.TextColor3        = TextCol
+        btn.Font              = Enum.Font.GothamBold
+        btn.TextScaled        = true
+        btn.BorderSizePixel   = 0
+        btn.ZIndex            = 2
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
+        btn.MouseButton1Click:Connect(function()
+            if cb then pcall(cb) end
+        end)
+        return btn
+    end
+
+    -- [FIX] Dropdown: ZIndex alto para aparecer sobre outros elementos
+    local function AddDropdown(tab, text, options, cb)
+        local f = Instance.new("Frame", tab.Content)
+        f.Size                  = UDim2.new(1, -math.floor(10 * Scale), 0, math.floor(65 * Scale))
+        f.BackgroundColor3      = Secondary
+        f.BackgroundTransparency = 0.35
+        f.BorderSizePixel       = 0
+        f.ZIndex                = 2
+        Instance.new("UICorner", f).CornerRadius = UDim.new(0, 7)
+
+        local lbl = Instance.new("TextLabel", f)
+        lbl.Size               = UDim2.new(1, -math.floor(16 * Scale), 0, math.floor(22 * Scale))
+        lbl.Position           = UDim2.new(0, math.floor(10 * Scale), 0, math.floor(6 * Scale))
+        lbl.BackgroundTransparency = 1
+        lbl.Text               = CleanText(text)
+        lbl.TextColor3         = TextSec
+        lbl.TextXAlignment     = Enum.TextXAlignment.Left
+        lbl.Font               = Enum.Font.Gotham
+        lbl.TextScaled         = true
+        lbl.ZIndex             = 2
+
+        local sel = Instance.new("TextButton", f)
+        sel.Size              = UDim2.new(1, -math.floor(16 * Scale), 0, math.floor(30 * Scale))
+        sel.Position          = UDim2.new(0, math.floor(8 * Scale), 0, math.floor(28 * Scale))
+        sel.BackgroundColor3  = Color3.fromRGB(50, 50, 60)
+        sel.Text              = "▼  " .. CleanText(options[1] or "Selecione")
+        sel.TextColor3        = TextCol
+        sel.Font              = Enum.Font.Gotham
+        sel.TextScaled        = true
+        sel.BorderSizePixel   = 0
+        sel.ZIndex            = 3
+        Instance.new("UICorner", sel).CornerRadius = UDim.new(0, 6)
+
+        -- Painel flutuante de opções
+        local DropPanel = Instance.new("Frame", SG)  -- pai = SG para ficar por cima de tudo
+        DropPanel.Size             = UDim2.new(0, math.floor(200 * Scale), 0, 0)
+        DropPanel.BackgroundColor3 = Color3.fromRGB(28, 28, 38)
+        DropPanel.BorderSizePixel  = 0
+        DropPanel.ClipsDescendants = true
+        DropPanel.ZIndex           = 50
+        DropPanel.Visible          = false
+        Instance.new("UICorner", DropPanel).CornerRadius = UDim.new(0, 7)
+
+        local DropScroll = Instance.new("ScrollingFrame", DropPanel)
+        DropScroll.Size                = UDim2.new(1, 0, 1, 0)
+        DropScroll.BackgroundTransparency = 1
+        DropScroll.ScrollBarThickness  = 4
+        DropScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        DropScroll.CanvasSize          = UDim2.new(0, 0, 0, 0)
+        DropScroll.ZIndex              = 50
+
+        local DropList = Instance.new("UIListLayout", DropScroll)
+        DropList.Padding   = UDim.new(0, 2)
+        DropList.SortOrder = Enum.SortOrder.LayoutOrder
+
+        local expanded = false
+
+        local function BuildOptions(opts)
+            for _, c in ipairs(DropScroll:GetChildren()) do
+                if c:IsA("TextButton") then c:Destroy() end
+            end
+            for _, opt in ipairs(opts) do
+                local ob = Instance.new("TextButton", DropScroll)
+                ob.Size              = UDim2.new(1, -6, 0, math.floor(30 * Scale))
+                ob.BackgroundColor3  = Color3.fromRGB(50, 50, 62)
+                ob.Text              = CleanText(opt)
+                ob.TextColor3        = TextCol
+                ob.Font              = Enum.Font.Gotham
+                ob.TextScaled        = true
+                ob.BorderSizePixel   = 0
+                ob.ZIndex            = 51
+                Instance.new("UICorner", ob).CornerRadius = UDim.new(0, 5)
+                ob.MouseButton1Click:Connect(function()
+                    sel.Text   = "▼  " .. CleanText(opt)
+                    expanded   = false
+                    TweenService:Create(DropPanel, TweenInfo.new(0.15), {
+                        Size = UDim2.new(0, math.floor(200 * Scale), 0, 0)
+                    }):Play()
+                    task.wait(0.15)
+                    DropPanel.Visible = false
+                    if cb then pcall(cb, opt) end
+                end)
+            end
+        end
+
+        sel.MouseButton1Click:Connect(function()
+            expanded = not expanded
+            if expanded then
+                local ap   = sel.AbsolutePosition
+                local maxH = math.min(#options * math.floor(32 * Scale), math.floor(150 * Scale))
+                DropPanel.Position = UDim2.new(0, ap.X, 0, ap.Y + sel.AbsoluteSize.Y + 2)
+                BuildOptions(options)
+                DropPanel.Visible = true
+                DropPanel.Size    = UDim2.new(0, math.floor(200 * Scale), 0, 0)
+                TweenService:Create(DropPanel, TweenInfo.new(0.18), {
+                    Size = UDim2.new(0, math.floor(200 * Scale), 0, maxH)
+                }):Play()
+            else
+                TweenService:Create(DropPanel, TweenInfo.new(0.15), {
+                    Size = UDim2.new(0, math.floor(200 * Scale), 0, 0)
+                }):Play()
+                task.wait(0.15)
+                DropPanel.Visible = false
+            end
+        end)
+
+        local obj = {}
+        function obj:SetOptions(opts) options = opts; if expanded then BuildOptions(opts) end end
+        function obj:GetSelected() return sel.Text:sub(4) end
+        return obj
+    end
+
+    local function AddTextbox(tab, text, placeholder, cb)
+        local f = Instance.new("Frame", tab.Content)
+        f.Size                  = UDim2.new(1, -math.floor(10 * Scale), 0, math.floor(65 * Scale))
+        f.BackgroundColor3      = Secondary
+        f.BackgroundTransparency = 0.35
+        f.BorderSizePixel       = 0
+        f.ZIndex                = 2
+        Instance.new("UICorner", f).CornerRadius = UDim.new(0, 7)
+
+        local lbl = Instance.new("TextLabel", f)
+        lbl.Size               = UDim2.new(1, -math.floor(16 * Scale), 0, math.floor(22 * Scale))
+        lbl.Position           = UDim2.new(0, math.floor(10 * Scale), 0, math.floor(6 * Scale))
+        lbl.BackgroundTransparency = 1
+        lbl.Text               = CleanText(text)
+        lbl.TextColor3         = TextSec
+        lbl.TextXAlignment     = Enum.TextXAlignment.Left
+        lbl.Font               = Enum.Font.Gotham
+        lbl.TextScaled         = true
+        lbl.ZIndex             = 2
+
+        local tb = Instance.new("TextBox", f)
+        tb.Size              = UDim2.new(1, -math.floor(16 * Scale), 0, math.floor(30 * Scale))
+        tb.Position          = UDim2.new(0, math.floor(8 * Scale), 0, math.floor(28 * Scale))
+        tb.BackgroundColor3  = Color3.fromRGB(50, 50, 60)
+        tb.Text              = ""
+        tb.TextColor3        = TextCol
+        tb.PlaceholderText   = CleanText(placeholder or "")
+        tb.Font              = Enum.Font.Gotham
+        tb.TextScaled        = true
+        tb.BorderSizePixel   = 0
+        tb.ZIndex            = 3
+        Instance.new("UICorner", tb).CornerRadius = UDim.new(0, 6)
+        tb.FocusLost:Connect(function(enter)
+            if enter and cb then pcall(cb, tb.Text) end
+        end)
+        return tb
+    end
+
+    -- [FIX] Slider: suporte a Touch além de Mouse
+    local function AddSlider(tab, text, minVal, maxVal, default, cb)
+        local f = Instance.new("Frame", tab.Content)
+        f.Size                  = UDim2.new(1, -math.floor(10 * Scale), 0, math.floor(72 * Scale))
+        f.BackgroundColor3      = Secondary
+        f.BackgroundTransparency = 0.35
+        f.BorderSizePixel       = 0
+        f.ZIndex                = 2
+        Instance.new("UICorner", f).CornerRadius = UDim.new(0, 7)
+
+        local lbl = Instance.new("TextLabel", f)
+        lbl.Size               = UDim2.new(1, -math.floor(16 * Scale), 0, math.floor(24 * Scale))
+        lbl.Position           = UDim2.new(0, math.floor(10 * Scale), 0, math.floor(6 * Scale))
+        lbl.BackgroundTransparency = 1
+        lbl.Text               = CleanText(text) .. ": " .. tostring(default)
+        lbl.TextColor3         = TextSec
+        lbl.TextXAlignment     = Enum.TextXAlignment.Left
+        lbl.Font               = Enum.Font.Gotham
+        lbl.TextScaled         = true
+        lbl.ZIndex             = 2
+
+        local Track = Instance.new("Frame", f)
+        Track.Size             = UDim2.new(0.82, 0, 0, math.floor(5 * Scale))
+        Track.Position         = UDim2.new(0.09, 0, 0, math.floor(52 * Scale))
+        Track.BackgroundColor3 = Color3.fromRGB(70, 70, 80)
+        Track.BorderSizePixel  = 0
+        Instance.new("UICorner", Track).CornerRadius = UDim.new(0, 3)
+
+        local Fill = Instance.new("Frame", Track)
+        Fill.Size              = UDim2.new((default - minVal) / (maxVal - minVal), 0, 1, 0)
+        Fill.BackgroundColor3  = Primary
+        Fill.BorderSizePixel   = 0
+        Instance.new("UICorner", Fill).CornerRadius = UDim.new(0, 3)
+
+        local Knob = Instance.new("Frame", Track)
+        local kp   = (default - minVal) / (maxVal - minVal)
+        Knob.Size             = UDim2.new(0, math.floor(13 * Scale), 0, math.floor(13 * Scale))
+        Knob.Position         = UDim2.new(kp, -math.floor(6 * Scale), 0.5, -math.floor(6 * Scale))
+        Knob.BackgroundColor3 = Primary
+        Knob.BorderSizePixel  = 0
+        Knob.ZIndex           = 3
+        Instance.new("UICorner", Knob).CornerRadius = UDim.new(1, 0)
+
+        local val     = default
+        local sliding = false
+
+        local function UpdateSlider(mx)
+            local sp = Track.AbsolutePosition.X
+            local sw = Track.AbsoluteSize.X
+            if sw <= 0 then return end
+            local p  = math.clamp((mx - sp) / sw, 0, 1)
+            local nv = math.floor((minVal + (maxVal - minVal) * p) * 10) / 10
+            val             = nv
+            Fill.Size       = UDim2.new(p, 0, 1, 0)
+            Knob.Position   = UDim2.new(p, -math.floor(6 * Scale), 0.5, -math.floor(6 * Scale))
+            lbl.Text        = CleanText(text) .. ": " .. tostring(val)
+            if cb then pcall(cb, val) end
+        end
+
+        -- [FIX] detecta tanto MouseButton1 quanto Touch
+        Knob.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1
+            or i.UserInputType == Enum.UserInputType.Touch then
+                sliding = true
+            end
+        end)
+        UIS.InputEnded:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1
+            or i.UserInputType == Enum.UserInputType.Touch then
+                sliding = false
+            end
+        end)
+        UIS.InputChanged:Connect(function(i)
+            if sliding and (
+                i.UserInputType == Enum.UserInputType.MouseMovement
+                or i.UserInputType == Enum.UserInputType.Touch
+            ) then
+                UpdateSlider(i.Position.X)
+            end
+        end)
+
+        local obj = {}
+        function obj:Set(v)
+            local p = math.clamp((v - minVal) / (maxVal - minVal), 0, 1)
+            UpdateSlider(Track.AbsolutePosition.X + p * Track.AbsoluteSize.X)
+        end
+        function obj:Get() return val end
+        return obj
+    end
+
+    local function AddLabel(tab, text, color)
+        local lbl = Instance.new("TextLabel", tab.Content)
+        lbl.Size               = UDim2.new(1, -math.floor(20 * Scale), 0, math.floor(24 * Scale))
+        lbl.Position           = UDim2.new(0, math.floor(10 * Scale), 0, 0)
+        lbl.BackgroundTransparency = 1
+        lbl.Text               = CleanText(text)
+        lbl.TextColor3         = color or TextSec
+        lbl.TextXAlignment     = Enum.TextXAlignment.Left
+        lbl.Font               = Enum.Font.Gotham
+        lbl.TextScaled         = true
+        lbl.ZIndex             = 2
+        return lbl
+    end
+
+    local function AddSeparator(tab)
+        local f = Instance.new("Frame", tab.Content)
+        f.Size                  = UDim2.new(1, -math.floor(10 * Scale), 0, math.floor(14 * Scale))
+        f.BackgroundTransparency = 1
+        f.ZIndex                = 2
+        local line = Instance.new("Frame", f)
+        line.Size              = UDim2.new(1, -math.floor(20 * Scale), 0, 1)
+        line.Position          = UDim2.new(0, math.floor(10 * Scale), 0.5, 0)
+        line.BackgroundColor3  = Secondary
+        line.BackgroundTransparency = 0.4
+        line.BorderSizePixel   = 0
+        return f
+    end
+
+    return {
+        CreateTab  = CreateTab,
+        Section    = AddSection,
+        Toggle     = AddToggle,
+        Button     = AddButton,
+        Dropdown   = AddDropdown,
+        Textbox    = AddTextbox,
+        Slider     = AddSlider,
+        Label      = AddLabel,
+        Separator  = AddSeparator,
+        -- Acesso à ScreenGui para limpeza externa
+        Gui        = SG,
+    }
+end
+
+-- ════════════════════════════════════════════════
+--  SCRIPTS: GRANNY MULTIPLAYER + PIGGY
+-- ════════════════════════════════════════════════
+local WS = game:GetService("Workspace")
+
+-- ── Variáveis de estado ──────────────────────
+local State = {
+    ESP           = false,
+    KillAura      = false,
+    TeleportKill  = false,
+    Untrap        = false,
+    Stun          = false,
+    DeleteNPC     = false,
+    AutoLoot      = false,
+    AutoInteract  = false,
+    AutoEquip     = false,
+    Freeze        = false,
+    GodMode       = false,
+    SuperSpeed    = false,
+    NoClip        = false,
+    Fly           = false,
+    AntiStun      = false,
+    AntiJumpscare = false,
+    ShowTags      = false,
+    -- Novo: Granny Multiplayer
+    ShowAllGrannies = false,
+    TeleportToExit  = false,
+    AutoPickAxe     = false,
+    AutoDoor        = false,
+    -- Novo: Piggy
+    AutoTeleportItem = false,
+    SilentAim        = false,
+    InfiniteStamina  = false,
+}
+local SelectedItem    = nil
+local ESPHighlights   = {}
+local FlyBody         = nil
+local FlyActive       = false
+local TeleportBusy    = false
+
+-- ── Detecção de NPCs ─────────────────────────
+local function GetGrannyEnemies()
+    local enemies = {}
+    local names = {"granny","grandma","grandpa","grandfather","veia","veio","botayla"}
+    for _, obj in ipairs(WS:GetDescendants()) do
+        if obj:IsA("Model") then
+            local nl = obj.Name:lower()
+            for _, n in ipairs(names) do
+                if nl:find(n) then
+                    local hrp = obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart
+                    local hum = obj:FindFirstChildOfClass("Humanoid")
+                    if hrp and hum and hum.Health > 0 then
+                        table.insert(enemies, {model=obj, hrp=hrp, hum=hum, type="granny"})
+                    end
+                    break
+                end
+            end
+        end
+    end
+    return enemies
+end
+
+local function GetPiggyNPCs()
+    local npcs = {}
+    -- Tenta folder PeppaNPC e também scan geral por "piggy" no nome
+    local folder = WS:FindFirstChild("PeppaNPC")
+    local function tryAdd(v)
+        if v:IsA("Model") then
+            local hum = v:FindFirstChildOfClass("Humanoid")
+            local hrp = v:FindFirstChild("HumanoidRootPart")
+            if hum and hrp and hum.Health > 0 then
+                table.insert(npcs, {model=v, hum=hum, hrp=hrp, type="piggy"})
+            end
+        end
+    end
+    if folder then
+        for _, v in ipairs(folder:GetChildren()) do tryAdd(v) end
+    end
+    for _, obj in ipairs(WS:GetDescendants()) do
+        if obj:IsA("Model") and obj.Name:lower():find("piggy") then
+            local already = false
+            for _, n in ipairs(npcs) do if n.model == obj then already = true end end
+            if not already then tryAdd(obj) end
+        end
+    end
+    return npcs
+end
+
+local function GetAllEnemies()
+    local t = {}
+    for _, e in ipairs(GetGrannyEnemies()) do table.insert(t, e) end
+    for _, e in ipairs(GetPiggyNPCs()) do table.insert(t, e) end
+    return t
+end
+
+-- ── Itens ─────────────────────────────────────
+local function GetItems()
+    local items = {}
+    for _, folder in ipairs({WS:FindFirstChild("ItemFolder"), WS:FindFirstChild("Items"), WS:FindFirstChild("Props")}) do
+        if folder then
+            for _, v in ipairs(folder:GetDescendants()) do
+                local cd = v:FindFirstChildWhichIsA("ClickDetector")
+                if cd then
+                    table.insert(items, {name=v.Name, item=v, detector=cd})
+                end
+            end
+        end
+    end
+    return items
+end
+
+local function GetItemNames()
+    local names = {}
+    for _, i in ipairs(GetItems()) do table.insert(names, i.name) end
+    return names
+end
+
+-- ── Armadilhas (Granny) ───────────────────────
+local function GetTraps()
+    local traps = {}
+    for _, v in ipairs(WS:GetDescendants()) do
+        if v:IsA("BasePart") and (
+            v.Name:lower():find("trap") or
+            v.Name:lower():find("spike") or
+            v.Name:lower():find("bear")
+        ) then
+            table.insert(traps, v)
+        end
+        if v:FindFirstChild("CanTrap") or v:FindFirstChild("IsTrapped") then
+            table.insert(traps, v)
+        end
+    end
+    return traps
+end
+
+-- ── Interagiveis ──────────────────────────────
+local function GetInteractables()
+    local objs = {}
+    local kw = {"door","porta","cabinet","armario","drawer","gaveta","chest","bau","lock","key","escape"}
+    for _, v in ipairs(WS:GetDescendants()) do
+        if v:IsA("RemoteEvent") and (v.Name:lower():find("interact") or v.Name:lower():find("use")) then
+            table.insert(objs, v)
+        elseif v:IsA("BasePart") then
+            local nl = v.Name:lower()
+            for _, k in ipairs(kw) do
+                if nl:find(k) then table.insert(objs, v); break end
+            end
+        end
+    end
+    return objs
+end
+
+-- ── Kill NPC ──────────────────────────────────
+local function KillEnemy(enemy)
+    pcall(function()
+        if enemy.hum then enemy.hum.Health = 0 end
+        -- Tenta remotes conhecidos de Granny e Piggy
+        for _, rname in ipairs({"DamageEnemy","KillEnemy","EnemyDamage","NPCDamage"}) do
+            local r = ReplicatedStorage:FindFirstChild(rname, true)
+            if r and r:IsA("RemoteEvent") then
+                pcall(function() r:FireServer(enemy.model, 99999) end)
+            end
+        end
+    end)
+end
+
+-- ── ESP ───────────────────────────────────────
+local function UpdateESP()
+    for _, h in ipairs(ESPHighlights) do pcall(function() h:Destroy() end) end
+    ESPHighlights = {}
+    if not State.ESP then return end
+    for _, enemy in ipairs(GetAllEnemies()) do
+        local hl = Instance.new("Highlight")
+        hl.FillColor        = enemy.type == "granny" and Color3.fromRGB(255, 50, 50) or Color3.fromRGB(255, 140, 0)
+        hl.OutlineColor     = Color3.fromRGB(255, 255, 255)
+        hl.FillTransparency = 0.4
+        hl.Adornee          = enemy.model
+        hl.Parent           = enemy.model
+        table.insert(ESPHighlights, hl)
+
+        local bill = Instance.new("BillboardGui")
+        bill.Size         = UDim2.new(0, 120, 0, 28)
+        bill.StudsOffset  = Vector3.new(0, 2.5, 0)
+        bill.AlwaysOnTop  = true
+        bill.Parent       = enemy.hrp
+        local txt = Instance.new("TextLabel", bill)
+        txt.Size                = UDim2.new(1, 0, 1, 0)
+        txt.BackgroundTransparency = 1
+        txt.Text               = enemy.type == "granny" and "👵 GRANNY" or "🐷 PIGGY"
+        txt.TextColor3         = Color3.fromRGB(255, 255, 255)
+        txt.TextStrokeTransparency = 0
+        txt.TextScaled         = true
+        txt.Font               = Enum.Font.GothamBold
+        table.insert(ESPHighlights, bill)
+    end
+end
+
+-- ── Fly com suporte mobile ────────────────────
+-- [FIX] usa LinearVelocity (Constraints) com fallback para BodyVelocity
+local function StartFly()
+    FlyActive = true
+    local char = LP.Character
+    if not char then return end
+    local hrp  = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    if FlyBody then pcall(function() FlyBody:Destroy() end) end
+
+    -- Tenta LinearVelocity (moderno)
+    local useLinear = pcall(function()
+        local att = Instance.new("Attachment", hrp)
+        att.Name = "BananaFlyAtt"
+        local lv = Instance.new("LinearVelocity", hrp)
+        lv.Name            = "BananaFlyLV"
+        lv.Attachment0     = att
+        lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
+        lv.MaxForce        = 9999999
+        lv.RelativeTo      = Enum.ActuatorRelativeTo.World
+        lv.VectorVelocity  = Vector3.new(0, 0, 0)
+        FlyBody = lv
+    end)
+
+    if not useLinear then
+        -- Fallback: BodyVelocity (legado, ainda aceito em muitos executores)
+        local bv = Instance.new("BodyVelocity", hrp)
+        bv.Name      = "BananaFlyBV"
+        bv.MaxForce  = Vector3.new(1e5, 1e5, 1e5)
+        bv.Velocity  = Vector3.new(0, 0, 0)
+        FlyBody      = bv
+    end
+
+    -- Humanoid pode ficar preso em salto; usar PlatformStand evita isso
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum then hum.PlatformStand = true end
+end
+
+local function StopFly()
+    FlyActive = false
+    if FlyBody then pcall(function() FlyBody:Destroy() end); FlyBody = nil end
+    local char = LP.Character
+    if char then
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then hum.PlatformStand = false end
+        -- Remove attachment
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            local att = hrp:FindFirstChild("BananaFlyAtt")
+            if att then att:Destroy() end
+        end
+    end
+end
+
+-- ════════════════════════════════════════════════
+--  LOOPS DE BACKGROUND
+-- ════════════════════════════════════════════════
+task.spawn(function()
+    while true do
+        -- Kill Aura
+        if State.KillAura then
+            for _, e in ipairs(GetAllEnemies()) do KillEnemy(e) end
+        end
+        task.wait(0.12)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        -- Teleport Kill
+        if State.TeleportKill and not TeleportBusy then
+            local char = LP.Character
+            local hrp  = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                TeleportBusy = true
+                local orig   = hrp.CFrame
+                for _, e in ipairs(GetAllEnemies()) do
+                    if e.hrp then
+                        hrp.CFrame = CFrame.new(e.hrp.Position + Vector3.new(0, 2, 0), e.hrp.Position)
+                        task.wait(0.05)
+                        KillEnemy(e)
+                        task.wait(0.05)
+                    end
+                end
+                hrp.CFrame   = orig
+                TeleportBusy = false
+            end
+        end
+        task.wait(0.35)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        -- Auto Untrap
+        if State.Untrap then
+            for _, trap in ipairs(GetTraps()) do
+                pcall(function()
+                    trap.CanCollide = false
+                    trap.Transparency = math.max(trap.Transparency, 0.5)
+                    if trap:FindFirstChild("CanTrap")  then trap.CanTrap.Value  = false end
+                    if trap:FindFirstChild("IsTrapped") then trap.IsTrapped.Value = false end
+                end)
+            end
+            local char = LP.Character
+            if char then
+                local hrp = char:FindFirstChild("HumanoidRootPart")
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                if hrp and hrp.Anchored then hrp.Anchored = false end
+                if hum then
+                    if hum.PlatformStand and not FlyActive then hum.PlatformStand = false end
+                    if hum.Sit then hum.Sit = false end
+                end
+            end
+        end
+        task.wait(0.12)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        -- Stun Piggy
+        if State.Stun then
+            for _, npc in ipairs(GetPiggyNPCs()) do
+                pcall(function()
+                    npc.model:SetAttribute("IsStunned", true)
+                    npc.model:SetAttribute("Enemy", false)
+                    npc.hum.WalkSpeed  = 0
+                    npc.hum.JumpPower  = 0
+                    npc.hum.PlatformStand = true
+                    npc.hrp.Anchored   = true
+                end)
+            end
+        end
+        task.wait(0.2)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        -- Delete NPC (manda pra coordenada impossível)
+        if State.DeleteNPC then
+            for _, npc in ipairs(GetAllEnemies()) do
+                pcall(function()
+                    npc.hrp.CFrame    = CFrame.new(99999, 99999, 99999)
+                    npc.hum.WalkSpeed = 0
+                    npc.hum.PlatformStand = true
+                    npc.hrp.Anchored  = true
+                    npc.model:SetAttribute("IsStunned", true)
+                    npc.model:SetAttribute("Enemy", false)
+                end)
+            end
+        end
+        task.wait(0.55)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        -- Auto Loot
+        if State.AutoLoot then
+            local char = LP.Character
+            local hrp  = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                for _, item in ipairs(GetItems()) do
+                    if item.detector then
+                        SafeFireClick(item.detector)
+                        task.wait(0.1)
+                    end
+                end
+            end
+        end
+        task.wait(0.6)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        -- Auto Interact
+        if State.AutoInteract then
+            for _, obj in ipairs(GetInteractables()) do
+                pcall(function()
+                    if obj:IsA("RemoteEvent") then
+                        obj:FireServer(LP)
+                    elseif obj:IsA("BasePart") then
+                        local r = obj:FindFirstChild("InteractRemote") or obj:FindFirstChild("Remote")
+                        if r and r:IsA("RemoteEvent") then r:FireServer(LP) end
+                    end
+                end)
+            end
+        end
+        task.wait(0.4)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        -- Auto Equip
+        if State.AutoEquip then
+            local char = LP.Character
+            local bp   = LP:FindFirstChild("Backpack")
+            if char and char.Humanoid and bp then
+                for _, tool in ipairs(bp:GetChildren()) do
+                    if tool:IsA("Tool") then
+                        pcall(function() char.Humanoid:EquipTool(tool) end)
+                        task.wait(0.06)
+                    end
+                end
+            end
+        end
+        task.wait(0.25)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        -- Freeze Enemies
+        if State.Freeze then
+            for _, e in ipairs(GetAllEnemies()) do
+                pcall(function()
+                    e.hum.WalkSpeed = 0
+                    e.hum.JumpPower = 0
+                end)
+            end
+        end
+        task.wait(0.2)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        -- God Mode
+        if State.GodMode and LP.Character then
+            pcall(function()
+                local hum = LP.Character:FindFirstChildOfClass("Humanoid")
+                if hum then
+                    hum.BreakJointsOnDeath = false
+                    hum.Health    = math.huge
+                    hum.MaxHealth = math.huge
+                    hum.WalkSpeed = State.SuperSpeed and 100 or 22
+                    hum.JumpPower = 80
+                end
+                local hrp = LP.Character:FindFirstChild("HumanoidRootPart")
+                if hrp then hrp.CanCollide = not State.NoClip end
+            end)
+        end
+        task.wait(0.12)
+    end
+end)
+
+-- [FIX] InfiniteStamina (novo - Piggy tem stamina bar)
+task.spawn(function()
+    while true do
+        if State.InfiniteStamina and LP.Character then
+            pcall(function()
+                local stam = LP.Character:FindFirstChild("Stamina")
+                    or LP:FindFirstChild("Stamina")
+                if stam and stam:IsA("NumberValue") then stam.Value = 100 end
+                -- Também tenta via IntValue
+                local stam2 = LP:FindFirstChild("StaminaValue")
+                if stam2 and stam2:IsA("IntValue") then stam2.Value = 100 end
+            end)
+        end
+        task.wait(0.1)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        -- Anti Stun
+        if State.AntiStun and LP.Character then
+            pcall(function()
+                local hum = LP.Character:FindFirstChildOfClass("Humanoid")
+                if hum then
+                    if hum.PlatformStand and not FlyActive then hum.PlatformStand = false end
+                    if hum.Sit then hum.Sit = false end
+                end
+                local hrp = LP.Character:FindFirstChild("HumanoidRootPart")
+                if hrp and hrp.Anchored then hrp.Anchored = false end
+            end)
+        end
+        task.wait(0.1)
+    end
+end)
+
+-- [FIX] AntiJumpscare: loop reativo em vez de if estático
+task.spawn(function()
+    while true do
+        if State.AntiJumpscare then
+            pcall(function()
+                for _, name in ipairs({"GrannyJumpscareEvent","GrandpaJumpscareEvent","JumpscareEvent","ScareEvent","FearEvent"}) do
+                    local ev = ReplicatedStorage:FindFirstChild(name)
+                    if ev and ev:IsA("RemoteEvent") then
+                        if hookfunction then
+                            pcall(function()
+                                hookfunction(ev.FireServer, newcclosure(function() end))
+                                hookfunction(ev.FireClient, newcclosure(function() end))
+                            end)
+                        end
+                    end
+                end
+            end)
+        end
+        task.wait(1)
+    end
+end)
+
+-- [FIX] Fly loop com suporte mobile (thumbstick)
+task.spawn(function()
+    while true do
+        if State.Fly then
+            if not FlyActive then StartFly() end
+            if FlyBody and FlyBody.Parent then
+                local move = Vector3.new()
+                local isMobile = UIS.TouchEnabled and not UIS.MouseEnabled
+
+                if not isMobile then
+                    if UIS:IsKeyDown(Enum.KeyCode.W)            then move = move + Vector3.new(0,0,-1) end
+                    if UIS:IsKeyDown(Enum.KeyCode.S)            then move = move + Vector3.new(0,0, 1) end
+                    if UIS:IsKeyDown(Enum.KeyCode.A)            then move = move + Vector3.new(-1,0,0) end
+                    if UIS:IsKeyDown(Enum.KeyCode.D)            then move = move + Vector3.new( 1,0,0) end
+                    if UIS:IsKeyDown(Enum.KeyCode.Space)        then move = move + Vector3.new(0, 1,0) end
+                    if UIS:IsKeyDown(Enum.KeyCode.LeftControl)  then move = move + Vector3.new(0,-1,0) end
+                else
+                    -- [FIX] Mobile: usa thumbstick do Humanoid
+                    local char = LP.Character
+                    local hum  = char and char:FindFirstChildOfClass("Humanoid")
+                    if hum then
+                        local mv = hum.MoveDirection
+                        if mv.Magnitude > 0 then
+                            move = Vector3.new(mv.X, 0, mv.Z)
+                        end
+                    end
+                    if UIS:IsKeyDown(Enum.KeyCode.ButtonA) then move = move + Vector3.new(0, 1, 0) end
+                    if UIS:IsKeyDown(Enum.KeyCode.ButtonB) then move = move + Vector3.new(0,-1, 0) end
+                end
+
+                if move.Magnitude > 0 then move = move.Unit end
+                local cam = WS.CurrentCamera
+                local vel = (cam.CFrame.RightVector * move.X
+                           + cam.CFrame.UpVector    * move.Y
+                           + cam.CFrame.LookVector  * move.Z) * 85
+
+                if FlyBody:IsA("LinearVelocity") then
+                    FlyBody.VectorVelocity = vel
+                else
+                    FlyBody.Velocity = vel
+                end
+            end
+        elseif FlyActive then
+            StopFly()
+        end
+        task.wait(0.04)
+    end
+end)
+
+-- Auto Teleport Item
+task.spawn(function()
+    while true do
+        if State.AutoTeleportItem and SelectedItem and LP.Character then
+            pcall(function()
+                local hrp = LP.Character:FindFirstChild("HumanoidRootPart")
+                if not hrp then return end
+                for _, item in ipairs(GetItems()) do
+                    if item.name == SelectedItem then
+                        local pos = nil
+                        if item.item:IsA("Tool") then
+                            local h = item.item:FindFirstChild("Handle")
+                            if h then pos = h.Position end
+                        elseif item.item:IsA("BasePart") then
+                            pos = item.item.Position
+                        elseif item.item:IsA("Model") then
+                            local pp = item.item.PrimaryPart or item.item:FindFirstChildOfClass("BasePart")
+                            if pp then pos = pp.Position end
+                        end
+                        if pos then
+                            local orig = hrp.CFrame
+                            hrp.CFrame = CFrame.new(pos + Vector3.new(0, 2, 0), pos)
+                            task.wait(0.1)
+                            if item.detector then SafeFireClick(item.detector) end
+                            task.wait(0.1)
+                            hrp.CFrame = orig
+                        end
+                        break
+                    end
+                end
+            end)
+        end
+        task.wait(1.2)
+    end
+end)
+
+-- ESP loop
+task.spawn(function()
+    while true do
+        if State.ESP then UpdateESP() end
+        task.wait(0.35)
+    end
+end)
+
+-- ════════════════════════════════════════════════
+--  FUNÇÕES MANUAIS
+-- ════════════════════════════════════════════════
+local function TeleportToClosestEnemy(filterType)
+    local char = LP.Character
+    local hrp  = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    local closest, dist = nil, math.huge
+    for _, e in ipairs(GetAllEnemies()) do
+        if (not filterType or e.type == filterType) and e.hrp then
+            local d = (hrp.Position - e.hrp.Position).Magnitude
+            if d < dist then dist = d; closest = e end
+        end
+    end
+    if closest then
+        hrp.CFrame = CFrame.new(closest.hrp.Position + Vector3.new(0, 2, 0), closest.hrp.Position)
+    end
+end
+
+-- Novo: Teleportar para saída/escape
+local function TeleportToExit()
+    local char = LP.Character
+    local hrp  = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    for _, v in ipairs(WS:GetDescendants()) do
+        if v:IsA("BasePart") and (
+            v.Name:lower():find("exit") or
+            v.Name:lower():find("escape") or
+            v.Name:lower():find("saida") or
+            v.Name:lower():find("door_end")
+        ) then
+            hrp.CFrame = CFrame.new(v.Position + Vector3.new(0, 3, 0))
+            Notify("🍌 Banana Hub", "Teleportado para saída!", 3)
+            return
+        end
+    end
+    Notify("🍌 Banana Hub", "Saída não encontrada no mapa atual.", 3)
+end
+
+-- Novo: Auto pegar machado (Granny Multiplayer)
+task.spawn(function()
+    while true do
+        if State.AutoPickAxe then
+            for _, v in ipairs(WS:GetDescendants()) do
+                if v:IsA("BasePart") and (
+                    v.Name:lower():find("axe") or
+                    v.Name:lower():find("machado") or
+                    v.Name:lower():find("weapon")
+                ) then
+                    local cd = v:FindFirstChildWhichIsA("ClickDetector")
+                        or v.Parent and v.Parent:FindFirstChildWhichIsA("ClickDetector")
+                    if cd then SafeFireClick(cd) end
+                end
+            end
+        end
+        task.wait(0.5)
+    end
+end)
+
+-- Novo: Auto Door (Granny)
+task.spawn(function()
+    while true do
+        if State.AutoDoor and LP.Character then
+            local hrp = LP.Character:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                for _, v in ipairs(WS:GetDescendants()) do
+                    if v:IsA("BasePart") and v.Name:lower():find("door") then
+                        local dist = (hrp.Position - v.Position).Magnitude
+                        if dist < 20 then
+                            local cd = v:FindFirstChildWhichIsA("ClickDetector")
+                            if cd then SafeFireClick(cd) end
+                            local r = v:FindFirstChild("DoorRemote") or v:FindFirstChild("OpenDoor")
+                            if r and r:IsA("RemoteEvent") then pcall(function() r:FireServer() end) end
+                        end
+                    end
+                end
+            end
+        end
+        task.wait(0.4)
+    end
+end)
+
+-- ════════════════════════════════════════════════
+--  LIBRARY:LOAD — monta tudo
+-- ════════════════════════════════════════════════
+function Library:Load(Config)
+    Config = Config or {}
+
+    Notify(
+        "🍌 Banana Hub v7",
+        "Executor: " .. ExecutorInfo.Name ..
+        " | UNC: " .. ExecutorInfo.UNC .. "%" ..
+        " | " .. (ExecutorInfo.IsMobile and "📱 Mobile" or "🖥️ PC"),
+        5
+    )
+
+    local function BuildMenu()
+        local UI = CreateUI(Config.Settings or {})
+
+        -- ══ TAB: Geral ══════════════════════════
+        local tabGeral = UI.CreateTab("Geral", "⚙️")
+        UI.Section(tabGeral, "Detecção")
+        UI.Label(tabGeral, "Executor: " .. ExecutorInfo.Name)
+        UI.Label(tabGeral, "UNC: " .. ExecutorInfo.UNC .. "%  |  PID: " .. ExecutorInfo.PID)
+        UI.Label(tabGeral, ExecutorInfo.IsMobile and "📱 Modo Mobile Ativado" or "🖥️ Modo Desktop")
+        UI.Separator(tabGeral)
+        UI.Section(tabGeral, "Tags de Jogadores")
+        UI.Toggle(tabGeral, "Mostrar Tags 🍌", false, function(v)
+            ShowTags = v; RefreshTags()
+        end)
+
+        -- ══ TAB: Granny ══════════════════════════
+        local tabGranny = UI.CreateTab("Granny", "👵")
+        UI.Section(tabGranny, "Visuais")
+        UI.Toggle(tabGranny, "ESP (Granny/Piggy)", false, function(v)
+            State.ESP = v; UpdateESP()
+        end)
+        UI.Separator(tabGranny)
+        UI.Section(tabGranny, "Combate")
+        UI.Toggle(tabGranny, "Kill Aura", false, function(v) State.KillAura = v end)
+        UI.Toggle(tabGranny, "Teleport Kill", false, function(v) State.TeleportKill = v end)
+        UI.Button(tabGranny, "Teleportar para Granny", function()
+            TeleportToClosestEnemy("granny")
+        end)
+        UI.Button(tabGranny, "Matar Granny (Manual)", function()
+            for _, e in ipairs(GetGrannyEnemies()) do KillEnemy(e) end
+        end)
+        UI.Separator(tabGranny)
+        UI.Section(tabGranny, "Sobrevivência")
+        UI.Toggle(tabGranny, "Auto Untrap", false, function(v) State.Untrap = v end)
+        UI.Toggle(tabGranny, "Anti Stun", false, function(v) State.AntiStun = v end)
+        UI.Toggle(tabGranny, "Anti Jumpscare", false, function(v) State.AntiJumpscare = v end)
+        UI.Toggle(tabGranny, "Auto Pegar Machado", false, function(v) State.AutoPickAxe = v end)
+        UI.Toggle(tabGranny, "Auto Abrir Portas", false, function(v) State.AutoDoor = v end)
+        UI.Button(tabGranny, "Teleportar para Saída", function()
+            TeleportToExit()
+        end)
+
+        -- ══ TAB: Piggy ═══════════════════════════
+        local tabPiggy = UI.CreateTab("Piggy", "🐷")
+        UI.Section(tabPiggy, "Controle de NPC")
+        UI.Toggle(tabPiggy, "Stun NPC Piggy", false, function(v) State.Stun = v end)
+        UI.Toggle(tabPiggy, "Delete NPC (Kickar)", false, function(v) State.DeleteNPC = v end)
+        UI.Toggle(tabPiggy, "Freeze NPCs", false, function(v) State.Freeze = v end)
+        UI.Button(tabPiggy, "Teleportar para Piggy", function()
+            TeleportToClosestEnemy("piggy")
+        end)
+        UI.Button(tabPiggy, "Matar Piggy (Manual)", function()
+            for _, e in ipairs(GetPiggyNPCs()) do KillEnemy(e) end
+        end)
+        UI.Separator(tabPiggy)
+        UI.Section(tabPiggy, "Itens")
+        UI.Toggle(tabPiggy, "Auto Loot", false, function(v) State.AutoLoot = v end)
+        UI.Toggle(tabPiggy, "Auto Interagir", false, function(v) State.AutoInteract = v end)
+        UI.Toggle(tabPiggy, "Auto Teleport + Pegar Item", false, function(v) State.AutoTeleportItem = v end)
+        -- Dropdown de itens
+        local itemDD = UI.Dropdown(tabPiggy, "Selecionar Item", GetItemNames(), function(opt)
+            SelectedItem = opt
+        end)
+        UI.Button(tabPiggy, "🔄 Atualizar Lista de Itens", function()
+            itemDD:SetOptions(GetItemNames())
+            Notify("🍌", "Lista de itens atualizada!", 2)
+        end)
+        UI.Separator(tabPiggy)
+        UI.Section(tabPiggy, "Sobrevivência")
+        UI.Toggle(tabPiggy, "Stamina Infinita", false, function(v) State.InfiniteStamina = v end)
+
+        -- ══ TAB: Player ══════════════════════════
+        local tabPlayer = UI.CreateTab("Player", "🧑")
+        UI.Section(tabPlayer, "Movimento")
+        UI.Toggle(tabPlayer, "God Mode", false, function(v) State.GodMode = v end)
+        UI.Toggle(tabPlayer, "Super Velocidade", false, function(v) State.SuperSpeed = v end)
+        UI.Toggle(tabPlayer, "NoClip", false, function(v) State.NoClip = v end)
+        UI.Toggle(tabPlayer, "Fly Mode", false, function(v)
+            State.Fly = v
+            if not v then StopFly() end
+        end)
+        UI.Label(tabPlayer, "🖥️ Fly: WASD + Space/Ctrl")
+        UI.Label(tabPlayer, "📱 Fly: Thumbstick direcional")
+        UI.Separator(tabPlayer)
+        UI.Section(tabPlayer, "Walk Speed")
+        UI.Slider(tabPlayer, "WalkSpeed", 8, 200, 16, function(v)
+            if LP.Character then
+                local hum = LP.Character:FindFirstChildOfClass("Humanoid")
+                if hum then hum.WalkSpeed = v end
+            end
+        end)
+        UI.Section(tabPlayer, "Jump Power")
+        UI.Slider(tabPlayer, "JumpPower", 10, 300, 50, function(v)
+            if LP.Character then
+                local hum = LP.Character:FindFirstChildOfClass("Humanoid")
+                if hum then hum.JumpPower = v end
+            end
+        end)
+        UI.Separator(tabPlayer)
+        UI.Section(tabPlayer, "Auto")
+        UI.Toggle(tabPlayer, "Auto Equip Ferramentas", false, function(v) State.AutoEquip = v end)
+
+        -- ══ TAB: Comandos ═════════════════════════
+        local tabCmds = UI.CreateTab("Comandos", "📋")
+        UI.Section(tabCmds, "Tabela de Comandos _G.BananaHub")
+        local cmdList = {
+            "ESP(bool)         — Liga/desliga ESP",
+            "KillAura(bool)    — Kill Aura contínua",
+            "TpKill(bool)      — Teleport Kill loop",
+            "Untrap(bool)      — Auto Untrap armadilhas",
+            "Stun(bool)        — Stun NPCs Piggy",
+            "Delete(bool)      — Deletar NPCs",
+            "Loot(bool)        — Auto Loot itens",
+            "Interact(bool)    — Auto Interagir",
+            "Equip(bool)       — Auto Equip tools",
+            "Freeze(bool)      — Congelar inimigos",
+            "God(bool)         — God Mode",
+            "Speed(bool)       — Super Speed",
+            "Noclip(bool)      — NoClip",
+            "Fly(bool)         — Fly Mode",
+            "AntiStun(bool)    — Anti Stun",
+            "AntiScare(bool)   — Anti Jumpscare",
+            "Stamina(bool)     — Stamina Infinita",
+            "PickAxe(bool)     — Auto Pegar Machado",
+            "AutoDoor(bool)    — Auto Abrir Porta",
+            "TpGranny()        — Teleport Granny",
+            "TpPiggy()         — Teleport Piggy",
+            "TpExit()          — Teleport Saída",
+            "KillAll()         — Matar Todos",
+            "KillGranny()      — Matar Granny",
+            "KillPiggy()       — Matar Piggy",
+            "SetItem(str)      — Define item alvo",
+            "TpItem(bool)      — TpItem + Pegar",
+            "GetItems()        — Lista itens",
+            "GetStatus()       — Status atual",
+        }
+        for _, line in ipairs(cmdList) do
+            UI.Label(tabCmds, line, Color3.fromRGB(180, 230, 180))
+        end
+    end
+
+    -- Key System ou direto
+    if Config.KeySystem and Config.KeySystem.Enabled then
+        CreateKeySystem(Config.KeySystem, BuildMenu)
+    else
+        BuildMenu()
+    end
+
+    return { Executor = ExecutorInfo }
+end
+
+-- ════════════════════════════════════════════════
+--  API GLOBAL _G.BananaHub
+-- ════════════════════════════════════════════════
+_G.BananaHub = {
+    -- ── Visuais ──────────────────────────
+    ESP         = function(v) State.ESP = v; UpdateESP() end,
+
+    -- ── Combate ──────────────────────────
+    KillAura    = function(v) State.KillAura = v end,
+    TpKill      = function(v) State.TeleportKill = v end,
+    KillAll     = function() for _, e in ipairs(GetAllEnemies()) do KillEnemy(e) end end,
+    KillGranny  = function() for _, e in ipairs(GetGrannyEnemies()) do KillEnemy(e) end end,
+    KillPiggy   = function() for _, e in ipairs(GetPiggyNPCs()) do KillEnemy(e) end end,
+
+    -- ── Sobrevivência ────────────────────
+    Untrap      = function(v) State.Untrap = v end,
+    AntiStun    = function(v) State.AntiStun = v end,
+    AntiScare   = function(v) State.AntiJumpscare = v end,
+
+    -- ── NPC Piggy ────────────────────────
+    Stun        = function(v) State.Stun = v end,
+    Delete      = function(v) State.DeleteNPC = v end,
+    Freeze      = function(v) State.Freeze = v end,
+
+    -- ── Itens ────────────────────────────
+    Loot        = function(v) State.AutoLoot = v end,
+    Interact    = function(v) State.AutoInteract = v end,
+    Equip       = function(v) State.AutoEquip = v end,
+    SetItem     = function(name) SelectedItem = name end,
+    TpItem      = function(v) State.AutoTeleportItem = v end,
+    GetItems    = function() return GetItemNames() end,
+
+    -- ── Player ───────────────────────────
+    God         = function(v) State.GodMode = v end,
+    Speed       = function(v) State.SuperSpeed = v end,
+    Noclip      = function(v) State.NoClip = v end,
+    Fly         = function(v) State.Fly = v; if not v then StopFly() end end,
+    Stamina     = function(v) State.InfiniteStamina = v end,
+
+    -- ── Granny Multiplayer (novos) ───────
+    PickAxe     = function(v) State.AutoPickAxe = v end,
+    AutoDoor    = function(v) State.AutoDoor = v end,
+    TpExit      = function() TeleportToExit() end,
+
+    -- ── Teleportes ───────────────────────
+    TpGranny    = function() TeleportToClosestEnemy("granny") end,
+    TpPiggy     = function() TeleportToClosestEnemy("piggy") end,
+
+    -- ── Status ───────────────────────────
+    GetStatus   = function() return {
+        ESP           = State.ESP,
+        KillAura      = State.KillAura,
+        TeleportKill  = State.TeleportKill,
+        Untrap        = State.Untrap,
+        Stun          = State.Stun,
+        DeleteNPC     = State.DeleteNPC,
+        GodMode       = State.GodMode,
+        Fly           = State.Fly,
+        AutoLoot      = State.AutoLoot,
+        InfiniteStamina = State.InfiniteStamina,
+        AutoPickAxe   = State.AutoPickAxe,
+        AutoDoor      = State.AutoDoor,
+        Executor      = ExecutorInfo.Name,
+        UNC           = ExecutorInfo.UNC,
+        Mobile        = ExecutorInfo.IsMobile,
+    } end,
+}
+
+return Library
