@@ -1,5 +1,3 @@
---[[ BANANA HUB UI LOADER v4 - COM KEY SYSTEM ]]
-
 local UIS = game:GetService("UserInputService")
 local Tween = game:GetService("TweenService")
 local CoreGui = game:GetService("CoreGui")
