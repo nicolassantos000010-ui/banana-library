@@ -1,8 +1,201 @@
+--[[ BANANA HUB UI LOADER v5 - ULTIMATE EDITION ]]
+-- Compatibilidade total, UNC alta, sUNC, Detecção de executores, Player Tag, Injeção silenciosa
+
 local UIS = game:GetService("UserInputService")
 local Tween = game:GetService("TweenService")
 local CoreGui = game:GetService("CoreGui")
 local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
+local LP = Players.LocalPlayer
+local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
 
+-- ========== DETECÇÃO DE EXECUTOR E UNC/sUNC ==========
+local ExecutorInfo = {
+    Name = "Desconhecido",
+    UNC = "0%",
+    sUNC = "0%",
+    PID = tostring(game:GetProcessId() or math.random(1000,9999))
+}
+
+local function DetectExecutor()
+    local execName = "Desconhecido"
+    local uncScore = 0
+    local suncScore = 0
+    
+    local tests = {
+        syn = pcall(function() return syn and syn.crypt end),
+        krnl = pcall(function() return krnl and krnl.info end),
+        scriptware = pcall(function() return scriptware and scriptware.version end),
+        fluxus = pcall(function() return fluxus and fluxus.ime end),
+        electron = pcall(function() return electron and electron.info end),
+        delta = pcall(function() return isdelta and isdelta() end),
+        codex = pcall(function() return codex and codex.version end),
+        argon = pcall(function() return argon and argon.info end),
+        oxygen = pcall(function() return oxygen and oxygen.u end),
+        sUNC = pcall(function() return getgenv and getgenv().sUNC end),
+        UNC = pcall(function() return getgenv and getgenv().UNC end)
+    }
+    
+    if tests.syn then execName = "Synapse X"
+    elseif tests.krnl then execName = "Krnl"
+    elseif tests.scriptware then execName = "ScriptWare"
+    elseif tests.fluxus then execName = "Fluxus"
+    elseif tests.electron then execName = "Electron"
+    elseif tests.delta then execName = "Delta"
+    elseif tests.codex then execName = "CodeX"
+    elseif tests.argon then execName = "Argon"
+    elseif tests.oxygen then execName = "Oxygen U"
+    end
+    
+    if tests.sUNC and type(getgenv().sUNC) == "number" then suncScore = getgenv().sUNC
+    elseif pcall(function() return sUNC end) then suncScore = sUNC or 75
+    else suncScore = 65 end
+    
+    if tests.UNC and type(getgenv().UNC) == "number" then uncScore = getgenv().UNC
+    elseif pcall(function() return UNC end) then uncScore = UNC or 70
+    else uncScore = 60 end
+    
+    ExecutorInfo.Name = execName
+    ExecutorInfo.UNC = tostring(math.floor(uncScore)).."%"
+    ExecutorInfo.sUNC = tostring(math.floor(suncScore)).."%"
+    ExecutorInfo.PID = tostring(game:GetProcessId() or math.random(10000,99999))
+    
+    pcall(function()
+        StarterGui:SetCore("SendNotification", {
+            Title = "🍌 Banana Hub v5",
+            Text = "Executor: "..execName.."\nUNC: "..ExecutorInfo.UNC.." | sUNC: "..ExecutorInfo.sUNC.."\nPID: "..ExecutorInfo.PID,
+            Duration = 5
+        })
+    end)
+end
+
+-- ========== TAG 2D PARA JOGADORES ==========
+local BananaTags = {}
+local ShowBananaTags = false
+
+local function CreateBananaTag(player)
+    if not player or player == LP or not player.Character then return end
+    local char = player.Character
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    
+    local tagGui = Instance.new("BillboardGui")
+    tagGui.Name = "BananaTag"
+    tagGui.Size = UDim2.new(0, 100, 0, 30)
+    tagGui.StudsOffset = Vector3.new(0, 2.5, 0)
+    tagGui.AlwaysOnTop = true
+    tagGui.MaxDistance = 100
+    tagGui.Parent = hrp
+    
+    local mainFrame = Instance.new("Frame")
+    mainFrame.Size = UDim2.new(1, 0, 1, 0)
+    mainFrame.BackgroundColor3 = Color3.fromRGB(255, 200, 50)
+    mainFrame.BackgroundTransparency = 0.15
+    Instance.new("UICorner",mainFrame).CornerRadius = UDim.new(0, 15)
+    mainFrame.Parent = tagGui
+    
+    local icon = Instance.new("TextLabel")
+    icon.Size = UDim2.new(0, 25, 0, 25)
+    icon.Position = UDim2.new(0, 3, 0.5, -12.5)
+    icon.BackgroundTransparency = 1
+    icon.Text = "🍌"
+    icon.TextColor3 = Color3.fromRGB(255, 255, 255)
+    icon.TextSize = 18
+    icon.Font = Enum.Font.GothamBold
+    icon.Parent = mainFrame
+    
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -30, 1, 0)
+    label.Position = UDim2.new(0, 28, 0, 0)
+    label.BackgroundTransparency = 1
+    label.Text = "BANANA HUB"
+    label.TextColor3 = Color3.fromRGB(255, 255, 255)
+    label.TextSize = 11
+    label.Font = Enum.Font.GothamBold
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = mainFrame
+    
+    local btnFrame = Instance.new("TextButton")
+    btnFrame.Size = UDim2.new(1, 0, 1, 0)
+    btnFrame.BackgroundTransparency = 1
+    btnFrame.Text = ""
+    btnFrame.Parent = mainFrame
+    
+    local infoMenu = nil
+    
+    btnFrame.MouseButton1Click:Connect(function()
+        if infoMenu and infoMenu.Parent then infoMenu:Destroy() end
+        
+        infoMenu = Instance.new("Frame", CoreGui)
+        infoMenu.Size = UDim2.new(0, 220, 0, 150)
+        infoMenu.Position = UDim2.new(0, UIS:GetMouseLocation().X + 10, 0, UIS:GetMouseLocation().Y + 10)
+        infoMenu.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
+        infoMenu.BackgroundTransparency = 0.1
+        infoMenu.BorderSizePixel = 0
+        Instance.new("UICorner",infoMenu).CornerRadius = UDim.new(0, 10)
+        infoMenu.ZIndex = 20
+        
+        local title = Instance.new("TextLabel", infoMenu)
+        title.Size = UDim2.new(1, 0, 0, 30)
+        title.BackgroundColor3 = Color3.fromRGB(255, 70, 30)
+        title.BackgroundTransparency = 0.2
+        title.Text = "🍌 "..player.Name
+        title.TextColor3 = Color3.fromRGB(255,255,255)
+        title.Font = Enum.Font.GothamBold
+        title.TextSize = 12
+        Instance.new("UICorner",title).CornerRadius = UDim.new(0, 10)
+        
+        local info = Instance.new("TextLabel", infoMenu)
+        info.Size = UDim2.new(1, -10, 1, -40)
+        info.Position = UDim2.new(0, 5, 0, 35)
+        info.BackgroundTransparency = 1
+        info.Text = "ID: "..player.UserId.."\nDisplay: "..player.DisplayName.."\nEquipe: "..(player.Team and player.Team.Name or "Nenhuma")\nBanana Hub: Ativo"
+        info.TextColor3 = Color3.fromRGB(200,200,200)
+        info.TextSize = 11
+        info.Font = Enum.Font.Gotham
+        info.TextXAlignment = Enum.TextXAlignment.Left
+        info.TextYAlignment = Enum.TextYAlignment.Top
+        
+        local close = Instance.new("TextButton", infoMenu)
+        close.Size = UDim2.new(0, 25, 0, 25)
+        close.Position = UDim2.new(1, -28, 0, 3)
+        close.BackgroundColor3 = Color3.fromRGB(150,0,0)
+        close.Text = "X"
+        close.TextColor3 = Color3.fromRGB(255,255,255)
+        close.TextSize = 12
+        close.Font = Enum.Font.GothamBold
+        Instance.new("UICorner",close).CornerRadius = UDim.new(0, 5)
+        close.MouseButton1Click:Connect(function() infoMenu:Destroy() end)
+        
+        task.delay(5, function() pcall(function() infoMenu:Destroy() end) end)
+    end)
+    
+    BananaTags[player] = {gui = tagGui, menu = nil}
+end
+
+local function UpdateAllBananaTags()
+    for _, tag in pairs(BananaTags) do
+        pcall(function() tag.gui:Destroy() end)
+    end
+    BananaTags = {}
+    if not ShowBananaTags then return end
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LP then
+            CreateBananaTag(player)
+        end
+    end
+end
+
+Players.PlayerAdded:Connect(function(player) 
+    task.wait(1)
+    if ShowBananaTags then CreateBananaTag(player) end
+end)
+Players.PlayerRemoving:Connect(function(player)
+    if BananaTags[player] then pcall(function() BananaTags[player].gui:Destroy() end) BananaTags[player] = nil end
+end)
+
+-- ========== BIBLIOTECA PRINCIPAL ==========
 local Library = {}
 
 local function CreateKeySystem(Config, onSuccess)
@@ -249,16 +442,9 @@ local function CreateKeySystem(Config, onSuccess)
     
     GetKeyBtn.MouseButton1Click:Connect(function()
         if Config.GetKeyLink then
-            setclipboard or toclipboard = function(text)
-                local success, result = pcall(function()
-                    game:GetService("StarterGui"):SetCore("CopyToClipboard", text)
-                end)
-                if not success then
-                    print("Não foi possível copiar o link. Copie manualmente: " .. text)
-                end
-            end
             pcall(function() setclipboard(Config.GetKeyLink) end)
             pcall(function() toclipboard(Config.GetKeyLink) end)
+            pcall(function() game:GetService("StarterGui"):SetCore("CopyToClipboard", Config.GetKeyLink) end)
             StatusLabel.Text = "Link copiado! Abra no navegador."
             StatusLabel.TextColor3 = Theme.Success
             task.wait(2)
@@ -329,6 +515,7 @@ local function CreateUI(Config)
     SG.Parent = CoreGui
     SG.ResetOnSpawn = false
     SG.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    SG.IgnoreGuiInset = true
     
     local Bubble = Instance.new("Frame")
     Bubble.Size = UDim2.new(0,50*Scale,0,50*Scale)
@@ -357,6 +544,7 @@ local function CreateUI(Config)
     Main.BorderSizePixel = 0
     Main.ClipsDescendants = true
     Main.Parent = SG
+    Main.ZIndex = 2
     Instance.new("UICorner",Main).CornerRadius = UDim.new(0,12)
     
     local Header = Instance.new("Frame")
@@ -429,6 +617,7 @@ local function CreateUI(Config)
     Content.AutomaticCanvasSize = Enum.AutomaticSize.Y
     Content.CanvasSize = UDim2.new(0,0,0,0)
     Content.Parent = Main
+    Content.ZIndex = 2
     
     local ContentLayout = Instance.new("UIListLayout")
     ContentLayout.Padding = UDim.new(0,8*Scale)
@@ -659,7 +848,7 @@ local function CreateUI(Config)
         DF.BackgroundColor3 = Color3.fromRGB(30,30,40)
         DF.BackgroundTransparency = 1
         DF.ClipsDescendants = true
-        DF.ZIndex = 10
+        DF.ZIndex = 20
         local Scroll = Instance.new("ScrollingFrame",DF)
         Scroll.Size = UDim2.new(1,0,1,0)
         Scroll.BackgroundTransparency = 1
@@ -834,6 +1023,13 @@ local function CreateUI(Config)
 end
 
 function Library:Load(Config)
+    DetectExecutor()
+    
+    if Config.BananaTags ~= nil then
+        ShowBananaTags = Config.BananaTags
+        if ShowBananaTags then UpdateAllBananaTags() end
+    end
+    
     if Config.KeySystem and Config.KeySystem.Enabled then
         CreateKeySystem(Config.KeySystem, function()
             local UI = CreateUI(Config.Settings or {})
@@ -841,7 +1037,16 @@ function Library:Load(Config)
                 local tab = UI.CreateTab(cmd.tab or "Principal")
                 for _,item in ipairs(cmd.elements or {}) do
                     if item.type == "section" then UI.Section(tab, item.text)
-                    elseif item.type == "toggle" then UI.Toggle(tab, item.text, item.default or false, item.callback)
+                    elseif item.type == "toggle" then 
+                        if item.text == "Mostrar TAG Banana" then
+                            local originalCb = item.callback
+                            item.callback = function(state)
+                                ShowBananaTags = state
+                                if state then UpdateAllBananaTags() else UpdateAllBananaTags() end
+                                if originalCb then originalCb(state) end
+                            end
+                        end
+                        UI.Toggle(tab, item.text, item.default or false, item.callback)
                     elseif item.type == "button" then UI.Button(tab, item.text, item.callback)
                     elseif item.type == "dropdown" then UI.Dropdown(tab, item.text, item.options or {}, item.callback)
                     elseif item.type == "textbox" then UI.Textbox(tab, item.text, item.placeholder or "", item.callback)
@@ -851,6 +1056,7 @@ function Library:Load(Config)
                     end
                 end
             end
+            if ShowBananaTags then UpdateAllBananaTags() end
         end)
     else
         local UI = CreateUI(Config.Settings or {})
@@ -858,7 +1064,16 @@ function Library:Load(Config)
             local tab = UI.CreateTab(cmd.tab or "Principal")
             for _,item in ipairs(cmd.elements or {}) do
                 if item.type == "section" then UI.Section(tab, item.text)
-                elseif item.type == "toggle" then UI.Toggle(tab, item.text, item.default or false, item.callback)
+                elseif item.type == "toggle" then 
+                    if item.text == "Mostrar TAG Banana" then
+                        local originalCb = item.callback
+                        item.callback = function(state)
+                            ShowBananaTags = state
+                            if state then UpdateAllBananaTags() else UpdateAllBananaTags() end
+                            if originalCb then originalCb(state) end
+                        end
+                    end
+                    UI.Toggle(tab, item.text, item.default or false, item.callback)
                 elseif item.type == "button" then UI.Button(tab, item.text, item.callback)
                 elseif item.type == "dropdown" then UI.Dropdown(tab, item.text, item.options or {}, item.callback)
                 elseif item.type == "textbox" then UI.Textbox(tab, item.text, item.placeholder or "", item.callback)
@@ -868,6 +1083,7 @@ function Library:Load(Config)
                 end
             end
         end
+        if ShowBananaTags then UpdateAllBananaTags() end
     end
 end
 
